@@ -14,7 +14,6 @@ from ._map import MapEvent as MapEvent
 from ._map import TypedMap as TypedMap
 from ._provider import Channel as Channel
 from ._provider import Provider as Provider
-from ._pycrdt import has_fragment_conflict as has_fragment_conflict
 from ._pycrdt import AttrRange as AttrRange
 from ._pycrdt import ContentAttribute as ContentAttribute
 from ._pycrdt import IdMap as IdMap
@@ -44,6 +43,8 @@ from ._transaction import NewTransaction as NewTransaction
 from ._transaction import ReadTransaction as ReadTransaction
 from ._transaction import Transaction as Transaction
 from ._undo import UndoManager as UndoManager
+from ._update import UpdateDiagnostic as UpdateDiagnostic
+from ._update import inspect_update as inspect_update
 from ._update import get_state as get_state
 from ._update import get_update as get_update
 from ._update import merge_updates as merge_updates

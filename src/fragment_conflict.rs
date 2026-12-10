@@ -7,25 +7,27 @@ use std::collections::HashMap;
 use std::ops::Range;
 use yrs::block::{ClientID, ID};
 
-/// Return whether one nested XML fragment reaches the modeled conflict-visit limit
-/// when cold-loading a complete V1 snapshot. Runs without applying the update.
-/// Named roots have no encoded type and are excluded. ValueError indicates
-/// invalid input, unsupported dependencies or block boundaries, or exhausted
-/// inspection work budget. A false result only describes this conflict pattern.
+type Inspection<T> = Result<T, &'static str>;
+
 #[pyfunction]
 #[pyo3(signature = (update, *, limit=200_000, max_work=1_000_000))]
-pub fn has_fragment_conflict(
+pub fn inspect_update(
     py: Python<'_>,
     update: &[u8],
     limit: usize,
     max_work: usize,
-) -> PyResult<bool> {
+) -> PyResult<Option<&'static str>> {
     if limit == 0 {
         return Err(PyValueError::new_err("limit must be positive"));
     }
-    py.detach(|| {
+    let result = py.detach(|| {
         let (blocks, remaining) = decode::blocks(update, max_work)?;
         exceeds_limit(&blocks, limit, remaining)
+    });
+    Ok(match result {
+        Ok(false) => None,
+        Ok(true) => Some("fragment_conflict_limit_reached"),
+        Err(finding) => Some(finding),
     })
 }
 
@@ -50,16 +52,16 @@ impl UpdateBlock {
     fn missing_dependency(
         &self,
         clients: &HashMap<ClientID, Client>,
-    ) -> PyResult<Option<ClientID>> {
+    ) -> Inspection<Option<ClientID>> {
         for id in [self.origin, self.right_origin, self.parent_id].into_iter().flatten() {
             let Some(cursor) = clients.get(&id.client) else {
-                return Err(unresolved_dependency());
+                return Err("unresolved_dependency");
             };
             if id.clock < cursor.clock {
                 continue;
             }
             if id.client == self.id.client || cursor.waiting || cursor.next == cursor.blocks.end {
-                return Err(unresolved_dependency());
+                return Err("unresolved_dependency");
             }
             return Ok(Some(id.client));
         }
@@ -70,10 +72,6 @@ impl UpdateBlock {
         // locate() only selects nonempty blocks; decoding checked the end clock.
         ID::new(self.id.client, self.id.clock + self.length - 1)
     }
-}
-
-fn unresolved_dependency() -> PyErr {
-    PyValueError::new_err("Fragment analysis requires resolvable snapshot dependencies")
 }
 
 struct Client {
@@ -121,7 +119,7 @@ impl Model<'_> {
         index: usize,
         clients: &HashMap<ClientID, Client>,
         limit: usize,
-    ) -> PyResult<bool> {
+    ) -> Inspection<bool> {
         let item = &self.blocks[index];
         if item.kind == BlockKind::XmlFragment {
             self.fragments.insert(index, Fragment::default());
@@ -132,7 +130,7 @@ impl Model<'_> {
             clients.get(&id.client)
                 .and_then(|client| client.locate(self.blocks, id.clock))
                 .filter(|&index| self.blocks[index].kind != BlockKind::Skip)
-                .ok_or_else(unresolved_dependency)
+                .ok_or("unresolved_dependency")
         };
         let origin = item.origin.map(locate).transpose()?;
         let right = item.right_origin.map(locate).transpose()?;
@@ -148,9 +146,7 @@ impl Model<'_> {
         let left_end = origin.filter(in_fragment).map(|n| self.blocks[n].last_id());
         let right_start = right.filter(in_fragment).map(|n| self.blocks[n].id);
         if item.origin != left_end || item.right_origin != right_start {
-            return Err(PyValueError::new_err(
-                "Fragment origin requires an unavailable block boundary",
-            ));
+            return Err("unavailable_block_boundary");
         }
 
         // Follow Yrs Item::resolve_conflict: same-origin siblings use the client ID
@@ -166,7 +162,7 @@ impl Model<'_> {
                 break;
             }
             if self.total_visits == self.visit_budget {
-                return Err(PyValueError::new_err("inspection work limit exceeded during conflict walk"));
+                return Err("work_limit_exceeded");
             }
             self.total_visits += 1;
             self.links[candidate].last_visit = self.total_visits;
@@ -204,7 +200,7 @@ impl Model<'_> {
     }
 }
 
-fn exceeds_limit(blocks: &[UpdateBlock], limit: usize, visit_budget: usize) -> PyResult<bool> {
+fn exceeds_limit(blocks: &[UpdateBlock], limit: usize, visit_budget: usize) -> Inspection<bool> {
     let mut clients = HashMap::new();
     let mut start = 0;
     for group in blocks.chunk_by(|a, b| a.id.client == b.id.client) {

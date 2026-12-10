@@ -8,7 +8,8 @@ from pycrdt import (
     XmlFragment,
     get_state,
     get_update,
-    has_fragment_conflict,
+    UpdateDiagnostic,
+    inspect_update,
     merge_updates,
 )
 
@@ -163,23 +164,19 @@ def test_signed_zero_roundtrip(value, tag):
 
 
 def test_fragment_conflict_invalid():
-    with pytest.raises(ValueError, match="Cannot decode update"):
-        has_fragment_conflict(b"\xff")
+    assert inspect_update(b"\xff") is UpdateDiagnostic.INVALID_UPDATE
 
 
 def test_fragment_conflict_requires_exactly_one_update():
     empty = Doc().get_update()
-    with pytest.raises(ValueError, match="trailing bytes"):
-        has_fragment_conflict(empty + empty)
+    assert inspect_update(empty + empty) is UpdateDiagnostic.INVALID_UPDATE
 
 
 def test_fragment_conflict_deletion_intervals():
     adjacent = bytes([0, 1, 1, 2, 0, 3, 3, 2])
-    assert not has_fragment_conflict(adjacent)
-    with pytest.raises(ValueError, match="overlapping"):
-        has_fragment_conflict(bytes([0, 1, 1, 2, 0, 3, 2, 3]))
-    with pytest.raises(ValueError, match="work limit"):
-        has_fragment_conflict(adjacent, max_work=2)
+    assert inspect_update(adjacent) is None
+    assert inspect_update(bytes([0, 1, 1, 2, 0, 3, 2, 3])) is UpdateDiagnostic.INVALID_UPDATE
+    assert inspect_update(adjacent, max_work=2) is UpdateDiagnostic.WORK_LIMIT_EXCEEDED
 
 
 def test_fragment_conflict_text_clocks_and_nested_values():
@@ -188,7 +185,7 @@ def test_fragment_conflict_text_clocks_and_nested_values():
     text += "A😀"
     values = doc.get("values", type=Map)
     values["nested"] = {"items": [True, None, 42, "payload"]}
-    assert not has_fragment_conflict(doc.get_update())
+    assert inspect_update(doc.get_update()) is None
 
 
 def test_fragment_conflict_visits():
@@ -205,10 +202,10 @@ def test_fragment_conflict_visits():
 
     update = doc.get_update()
     # Each fragment has two conflict visits. The threshold applies per fragment.
-    assert has_fragment_conflict(update, limit=2)
-    assert not has_fragment_conflict(update, limit=3)
+    assert inspect_update(update, limit=2) is UpdateDiagnostic.FRAGMENT_CONFLICT_LIMIT_REACHED
+    assert inspect_update(update, limit=3) is None
     with pytest.raises(ValueError, match="positive"):
-        has_fragment_conflict(update, limit=0)
+        inspect_update(update, limit=0)
 
 
 def test_fragment_conflict_missing_dependency():
@@ -217,18 +214,16 @@ def test_fragment_conflict_missing_dependency():
     text += "abc"
     state = doc.get_state()
     text += "def"
-    with pytest.raises(ValueError, match="resolvable snapshot dependencies"):
-        has_fragment_conflict(doc.get_update(state))
+    assert inspect_update(doc.get_update(state)) is UpdateDiagnostic.UNRESOLVED_DEPENDENCY
 
 
-def test_fragment_conflict_rejects_incomplete_snapshot():
+def test_inspect_update_reports_truncated_updates():
     doc = Doc(client_id=1)
     doc["data"] = Map({"title": "🌱", "values": [True, None, 42]})
     update = doc.get_update()
-    assert not has_fragment_conflict(update)
+    assert inspect_update(update) is None
     for end in range(len(update)):
-        with pytest.raises(ValueError):
-            has_fragment_conflict(update[:end])
+        assert inspect_update(update[:end]) is UpdateDiagnostic.INVALID_UPDATE
 
 
 @pytest.mark.parametrize("depth", [64, 65])
@@ -240,7 +235,6 @@ def test_fragment_conflict_nested_value_limit(depth):
     doc["data"] = Map({"value": value})
     update = doc.get_update()
     if depth == 64:
-        assert not has_fragment_conflict(update)
+        assert inspect_update(update) is None
     else:
-        with pytest.raises(ValueError, match="nesting limit"):
-            has_fragment_conflict(update)
+        assert inspect_update(update) is UpdateDiagnostic.NESTING_LIMIT_EXCEEDED
