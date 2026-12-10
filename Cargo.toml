@@ -2,7 +2,6 @@
 name = "pycrdt"
 version = "0.14.13"
 edition = "2024"
-rust-version = "1.95"
 
 [lib]
 name = "pycrdt"
