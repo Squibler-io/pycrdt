@@ -1,8 +1,12 @@
-[![Build Status](https://github.com/y-crdt/pycrdt/actions/workflows/test.yml/badge.svg?query=branch%3Amain++)](https://github.com/y-crdt/pycrdt/actions/workflows/test.yml/badge.svg?query=branch%3Amain++)
-[![Code Coverage](https://img.shields.io/badge/coverage-100%25-green)](https://img.shields.io/badge/coverage-100%25-green)
-
-# pycrdt
+# pycrdt (Squibler fork)
 
 CRDTs based on [Yrs](https://github.com/y-crdt/y-crdt/tree/main/yrs).
 
-Documentation is available [here](https://y-crdt.github.io/pycrdt).
+Squibler maintains this fork to check saved documents before opening them.
+It adds `pycrdt.has_fragment_conflict`, which inspects a complete V1 snapshot
+for expensive conflict resolution in nested XML fragments without applying the
+update. Squibler uses the result to decide when to restore a document from its
+JSON snapshot.
+
+See the [upstream pycrdt documentation](https://y-crdt.github.io/pycrdt) for the
+standard API.

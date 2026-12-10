@@ -15,6 +15,7 @@ mod type_conversions;
 mod id_map;
 mod undo;
 mod update;
+mod fragment_conflict;
 mod xml;
 mod snapshot;
 use crate::doc::Doc;
@@ -29,6 +30,7 @@ use crate::sticky_index::{StickyIndex, decode_sticky_index, get_sticky_index_fro
 use crate::subscription::Subscription;
 use crate::id_map::{AttrRange, ContentAttribute, IdMap};
 use crate::undo::{StackItem, UndoManager, IdSet};
+use crate::fragment_conflict::has_fragment_conflict;
 use crate::update::{get_state, get_update, merge_updates};
 use crate::snapshot::Snapshot;
 
@@ -61,6 +63,7 @@ fn _pycrdt(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(get_state, m)?)?;
     m.add_function(wrap_pyfunction!(get_update, m)?)?;
     m.add_function(wrap_pyfunction!(merge_updates, m)?)?;
+    m.add_function(wrap_pyfunction!(has_fragment_conflict, m)?)?;
     m.add_function(wrap_pyfunction!(decode_sticky_index, m)?)?;
     m.add_function(wrap_pyfunction!(get_sticky_index_from_json_string, m)?)?;
     Ok(())

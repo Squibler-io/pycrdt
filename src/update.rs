@@ -1,5 +1,5 @@
-use pyo3::prelude::*;
 use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyTuple};
 use yrs::{diff_updates_v1, encode_state_vector_from_update_v1, merge_updates_v1};
 

@@ -1,7 +1,16 @@
 import math
 
 import pytest
-from pycrdt import Doc, Map, Text, get_state, get_update, merge_updates
+from pycrdt import (
+    Doc,
+    Map,
+    Text,
+    XmlFragment,
+    get_state,
+    get_update,
+    has_fragment_conflict,
+    merge_updates,
+)
 
 
 def test_update():
@@ -151,3 +160,87 @@ def test_signed_zero_roundtrip(value, tag):
         assert type(result) is float
         assert result == 0.0
         assert math.copysign(1.0, result) == math.copysign(1.0, value)
+
+
+def test_fragment_conflict_invalid():
+    with pytest.raises(ValueError, match="Cannot decode update"):
+        has_fragment_conflict(b"\xff")
+
+
+def test_fragment_conflict_requires_exactly_one_update():
+    empty = Doc().get_update()
+    with pytest.raises(ValueError, match="trailing bytes"):
+        has_fragment_conflict(empty + empty)
+
+
+def test_fragment_conflict_deletion_intervals():
+    adjacent = bytes([0, 1, 1, 2, 0, 3, 3, 2])
+    assert not has_fragment_conflict(adjacent)
+    with pytest.raises(ValueError, match="overlapping"):
+        has_fragment_conflict(bytes([0, 1, 1, 2, 0, 3, 2, 3]))
+    with pytest.raises(ValueError, match="work limit"):
+        has_fragment_conflict(adjacent, max_work=2)
+
+
+def test_fragment_conflict_text_clocks_and_nested_values():
+    doc = Doc(client_id=1)
+    text = doc.get("text", type=Text)
+    text += "A😀"
+    values = doc.get("values", type=Map)
+    values["nested"] = {"items": [True, None, 42, "payload"]}
+    assert not has_fragment_conflict(doc.get_update())
+
+
+def test_fragment_conflict_visits():
+    doc = Doc(client_id=1)
+    doc["map"] = Map({"a": XmlFragment(), "b": XmlFragment()})
+    base = doc.get_update()
+    for client in (2, 3, 2**53 - 1):
+        peer = Doc(client_id=client)
+        peer.apply_update(base)
+        fragments = peer.get("map", type=Map)
+        fragments["a"].children.append("x")
+        fragments["b"].children.append("y")
+        doc.apply_update(peer.get_update())
+
+    update = doc.get_update()
+    # Each fragment has two conflict visits. The threshold applies per fragment.
+    assert has_fragment_conflict(update, limit=2)
+    assert not has_fragment_conflict(update, limit=3)
+    with pytest.raises(ValueError, match="positive"):
+        has_fragment_conflict(update, limit=0)
+
+
+def test_fragment_conflict_missing_dependency():
+    doc = Doc(client_id=1)
+    text = doc.get("text", type=Text)
+    text += "abc"
+    state = doc.get_state()
+    text += "def"
+    with pytest.raises(ValueError, match="resolvable snapshot dependencies"):
+        has_fragment_conflict(doc.get_update(state))
+
+
+def test_fragment_conflict_rejects_incomplete_snapshot():
+    doc = Doc(client_id=1)
+    doc["data"] = Map({"title": "🌱", "values": [True, None, 42]})
+    update = doc.get_update()
+    assert not has_fragment_conflict(update)
+    for end in range(len(update)):
+        with pytest.raises(ValueError):
+            has_fragment_conflict(update[:end])
+
+
+@pytest.mark.parametrize("depth", [64, 65])
+def test_fragment_conflict_nested_value_limit(depth):
+    value = None
+    for _ in range(depth):
+        value = [value]
+    doc = Doc(client_id=1)
+    doc["data"] = Map({"value": value})
+    update = doc.get_update()
+    if depth == 64:
+        assert not has_fragment_conflict(update)
+    else:
+        with pytest.raises(ValueError, match="nesting limit"):
+            has_fragment_conflict(update)
